@@ -7,9 +7,8 @@ matches your mood, log your weights and notes, and look back at every session on
 1. Install the packages: `npm install`
 2. Create the tables and workouts (safe to run more than once):
    `mysql -u root -p moodmove < sql/demo_update.sql`
-3. Check that `db-config.js` has your MySQL password (this file is not uploaded to GitHub).
-4. Start the server: `node server.js`
-5. Open http://localhost:3000
+3. Start the server: `node server.js`
+4. Open http://localhost:3000
 
 ## Pages
 - `/index.html`: home
@@ -25,4 +24,3 @@ matches your mood, log your weights and notes, and look back at every session on
 - `views/`: Pug templates for the pages that show database data
 - `public/`: HTML, CSS, JavaScript and images
 - `sql/`: database scripts
-- `db-config.js`: MySQL password (not uploaded to GitHub)
