@@ -277,6 +277,7 @@ a:hover {
 }
 .form-wide input[type="text"],
 .form-wide input[type="number"],
+.form-wide input[type="date"],
 .form-wide select,
 .form-wide textarea {
   width: 100%;
@@ -437,4 +438,22 @@ a:hover {
 }
 .matches a {
   margin-left: 8px;
+}
+
+/* Date picker follows the light / dark theme */
+.form-wide input[type="date"] {
+  color-scheme: light;
+}
+body.dark_mode .form-wide input[type="date"] {
+  color-scheme: dark;
+}
+
+/* Edit and Delete links under a session */
+.session-actions {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.session-actions .link-btn {
+  font-size: 16px;
 }

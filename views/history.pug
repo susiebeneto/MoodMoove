@@ -33,6 +33,9 @@ block content
   if day
     p.menu Showing #{niceDate(day)} ·
       a(href="/history")  show all sessions
+    if day <= today
+      p.menu
+        a(href="/workout/new?date=" + day) Log a workout for this day
   else
     p.menu Showing your latest sessions. Click a day on the calendar to see just that day.
 
@@ -48,6 +51,8 @@ block content
         p #{niceDate(l.log_date)} · #{l.type}
           if l.duration_min
             |  · #{l.duration_min} min
+          if l.distance_mi !== null
+            |  · #{Number(l.distance_mi)} mi
         p Felt: #{feelingLabels[l.feeling]} · intensity #{dots(l.intensity)}
 
         if entriesOf[l.id]
@@ -55,7 +60,10 @@ block content
             each e in entriesOf[l.id]
               tr
                 td= e.name
-                td= e.target
+                td
+                  = e.done || e.target
+                  if e.done && e.target && e.done !== e.target
+                    span.hint  (target #{e.target})
                 td
                   if e.weight !== null
                     = Number(e.weight) + " lb"
@@ -70,5 +78,7 @@ block content
             strong Next time:
             |  #{l.next_time}
 
-        form(action="/history/" + l.id + "/delete" method="post" onsubmit="return confirm('Delete this session?')")
-          button.link-btn(type="submit") Delete
+        .session-actions
+          a(href="/history/" + l.id + "/edit") Edit
+          form(action="/history/" + l.id + "/delete" method="post" onsubmit="return confirm('Delete this session?')")
+            button.link-btn(type="submit") Delete

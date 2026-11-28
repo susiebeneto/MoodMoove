@@ -18,8 +18,16 @@ block content
       each t in types
         option(value=t.id selected=(String(form.type_id) === String(t.id)))= t.name
 
+    label(for="log_date") Date of the workout
+    input(type="date" id="log_date" name="log_date" max=today value=(form.log_date || today) required)
+
     label(for="duration_min") Total time (minutes)
     input(type="number" id="duration_min" name="duration_min" min="1" max="1000" value=form.duration_min)
+
+    //- Only shown when the type is Running (see the script at the bottom)
+    #distance_box(style="display: none")
+      label(for="distance_mi") Distance (miles)
+      input(type="number" id="distance_mi" name="distance_mi" step="0.01" min="0.01" max="500" placeholder="For example: 3.1" value=form.distance_mi)
 
     h2 Exercises (optional)
     each i in [1, 2, 3, 4, 5, 6]
@@ -45,3 +53,15 @@ block content
     textarea(id="next_time" name="next_time" rows="2" maxlength="1000")= form.next_time
 
     input.btn(type="submit" value="Save workout")
+
+  script.
+    // Show the distance box only when "Running" is the chosen type
+    const type_select = document.querySelector("#type_id");
+    const distance_box = document.querySelector("#distance_box");
+    function show_distance()
+    {
+      const chosen = type_select.options[type_select.selectedIndex].text;
+      distance_box.style.display = (chosen === "Running") ? "block" : "none";
+    }
+    type_select.addEventListener("change", show_distance);
+    show_distance();

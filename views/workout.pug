@@ -15,7 +15,8 @@ block content
       .exercise
         h3= ex.name
         if ex.target
-          p.hint Target: #{ex.target}
+          label(for="done_" + ex.id) What you did (target: #{ex.target})
+          input(type="text" id="done_" + ex.id name=("done_" + ex.id) maxlength="50" value=(form["done_" + ex.id] !== undefined ? form["done_" + ex.id] : ex.target))
         if ex.uses_weight
           label(for="weight_" + ex.id) Weight (lb)
           input(type="number" id="weight_" + ex.id name=("weight_" + ex.id) step="0.5" min="0" max="2000" value=form["weight_" + ex.id])
@@ -26,8 +27,15 @@ block content
 
     h2 How did it go?
 
+    label(for="log_date") Date of the workout
+    input(type="date" id="log_date" name="log_date" max=today value=(form.log_date || today) required)
+
     label(for="duration_min") Total time (minutes)
     input(type="number" id="duration_min" name="duration_min" min="1" max="1000" value=(form.duration_min !== undefined ? form.duration_min : workout.duration_min))
+
+    if workout.type === "Running"
+      label(for="distance_mi") Distance (miles)
+      input(type="number" id="distance_mi" name="distance_mi" step="0.01" min="0.01" max="500" placeholder="For example: 3.1" value=form.distance_mi)
 
     label How intense was it? (1 = easy, 5 = brutal)
     +rating("intensity", {1: "1", 2: "2", 3: "3", 4: "4", 5: "5"}, form.intensity)

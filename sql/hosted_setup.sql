@@ -1,8 +1,4 @@
--- MoodMove tables for a HOSTED database (Aiven, etc.).
--- Run it ONCE against the database the host gave you (it does not drop anything).
--- Example:
---   /usr/local/mysql/bin/mysql -h HOST -P PORT -u USER -p --ssl-mode=REQUIRED DATABASE_NAME < sql/hosted_setup.sql
-
+-- MoodMove tables for a HOSTED database
 
 CREATE TABLE users (
   id INT AUTO_INCREMENT PRIMARY KEY,
@@ -100,6 +96,26 @@ CREATE TABLE IF NOT EXISTS log_entries (
   note VARCHAR(255),
   FOREIGN KEY (log_id) REFERENCES workout_logs(id) ON DELETE CASCADE
 );
+
+-- Distance in miles for running workouts (adds the column only if it is not there yet)
+SET @has_distance = (SELECT COUNT(*) FROM information_schema.columns
+  WHERE table_schema = DATABASE() AND table_name = 'workout_logs' AND column_name = 'distance_mi');
+SET @add_distance = IF(@has_distance = 0,
+  'ALTER TABLE workout_logs ADD COLUMN distance_mi DECIMAL(6,2) NULL AFTER duration_min',
+  'DO 0');
+PREPARE add_distance_stmt FROM @add_distance;
+EXECUTE add_distance_stmt;
+DEALLOCATE PREPARE add_distance_stmt;
+
+-- What the user really did in each exercise, for example "3 x 6" when the target was "4 x 6"
+SET @has_done = (SELECT COUNT(*) FROM information_schema.columns
+  WHERE table_schema = DATABASE() AND table_name = 'log_entries' AND column_name = 'done');
+SET @add_done = IF(@has_done = 0,
+  'ALTER TABLE log_entries ADD COLUMN done VARCHAR(50) NULL AFTER target',
+  'DO 0');
+PREPARE add_done_stmt FROM @add_done;
+EXECUTE add_done_stmt;
+DEALLOCATE PREPARE add_done_stmt;
 
 -- More official workouts to swipe through (only the ones that are not there yet)
 INSERT INTO workouts (title, description, type_id, duration_min, intensity)

@@ -24,7 +24,7 @@ conn.getConnection(function(err, connection)
   }
 });
 
-app.use(express.urlencoded({extended: true})); // reads data sent by HTML forms (req.body)
+app.use(express.urlencoded({extended: true})); // reads data sent by HTML forms
 app.use(express.json());
 app.use(session({
   secret: config.sessionSecret,
@@ -35,7 +35,7 @@ app.use(session({
 }));
 app.use(express.static("public"));    // pages live in the public folder
 
-// Pug templates (the views folder) build the pages that show data from the database
+// Pug templates build the pages that show data from the database
 app.set("view engine", "pug");
 app.set("views", path.join(__dirname, "views"));
 
@@ -124,7 +124,7 @@ app.post("/register", authLimiter, function(req, res)
   if(password !== confirm)
     return registerError(res, "match");
 
-  // ? placeholders help prevent sql injection
+  // help prevent sql injection
   conn.query("SELECT id FROM users WHERE username = ? OR email = ?",
     [username, email], function(err, rows)
   {
@@ -280,14 +280,11 @@ app.get("/api/matches", requireLogin, function(req, res)
   });
 });
 
-// ====================================================================
 // PAGES BUILT WITH PUG: dashboard, training screen, history and calendar
-// ====================================================================
-// conn.promise() lets us write "await db.query(...)" instead of nesting callbacks,
-// which keeps pages that need several queries easy to read.
+// conn.promise() lets us write "await db.query(...)" instead of nesting callbacks, which keeps pages that need several queries easy to read.
 const db = conn.promise();
 
-// Pages (not the API) send visitors who are not logged in to the login page
+// Pages send visitors who are not logged in to the login page
 function requirePage(req, res, next)
 {
   if(!req.session.userId)
@@ -300,6 +297,7 @@ const feelingLabels = {1: "Drained", 2: "Tired", 3: "Okay", 4: "Good", 5: "Great
 app.use(function(req, res, next)
 {
   res.locals.username = req.session.username;
+  res.locals.today = today();
   res.locals.feelingLabels = feelingLabels;
   res.locals.dots = function(level) { return "●".repeat(level) + "○".repeat(5 - level); };
   res.locals.niceDate = function(text)       // "2026-11-25" -> "Wed, Nov 25, 2026"
@@ -330,6 +328,35 @@ function weightOrNull(value)
   if(!isFinite(n) || n < 0 || n > 2000)
     return undefined;
   return Math.round(n * 10) / 10;
+}
+
+// Turns "3.1" into 3.1, a blank into null, and anything invalid into undefined (miles)
+function distanceOrNull(value)
+{
+  const text = String(value === undefined ? "" : value).trim();
+  if(text === "")
+    return null;
+  const n = Number(text);
+  if(!isFinite(n) || n <= 0 || n > 500)
+    return undefined;
+  return Math.round(n * 100) / 100;
+}
+
+// The date of the workout: a blank means today, a real date that is not in the future is kept,
+// anything else gives null
+function validDate(value)
+{
+  const text = String(value === undefined ? "" : value).trim();
+  if(text === "")
+    return today();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(text))
+    return null;
+  const d = new Date(text.slice(0, 4), text.slice(5, 7) - 1, text.slice(8, 10));
+  const back = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" +
+    String(d.getDate()).padStart(2, "0");
+  if(back !== text || text > today() || text < "2000-01-01")
+    return null;
+  return text;
 }
 
 function today()                              // "YYYY-MM-DD" in the computer's time zone
@@ -411,7 +438,9 @@ async function findWorkout(req)
 app.get("/workout/new", requirePage, async function(req, res)
 {
   const [types] = await db.query("SELECT id, name FROM workout_types ORDER BY id");
-  res.render("custom", {title: "Log your own workout", types: types, form: {}, error: null});
+  // /workout/new?date=2026-11-25 (from the calendar) starts the form on that day
+  const form = req.query.date && validDate(req.query.date) ? {log_date: validDate(req.query.date)} : {};
+  res.render("custom", {title: "Log your own workout", types: types, form: form, error: null});
 });
 
 app.post("/workout/new", requirePage, async function(req, res)
@@ -425,6 +454,9 @@ app.post("/workout/new", requirePage, async function(req, res)
   const duration = b.duration_min === "" ? null : whole(b.duration_min, 1, 1000);
   const intensity = whole(b.intensity, 1, 5);
   const feeling = whole(b.feeling, 1, 5);
+  const logDate = validDate(b.log_date);
+  const typeRow = types.find(function(t) { return t.id === typeId; });
+  const distance = (typeRow && typeRow.name === "Running") ? distanceOrNull(b.distance_mi) : null;
 
   let error = null;
   if(title.length < 1 || title.length > 100)
@@ -433,6 +465,10 @@ app.post("/workout/new", requirePage, async function(req, res)
     error = "Please choose a type of workout.";
   else if(b.duration_min !== "" && duration === null)
     error = "Duration must be a whole number of minutes.";
+  else if(logDate === null)
+    error = "Please choose a real date that is not in the future.";
+  else if(distance === undefined)
+    error = "Distance must be a number of miles greater than 0.";
   else if(!intensity || !feeling)
     error = "Please choose how intense it was and how you felt.";
 
@@ -452,8 +488,8 @@ app.post("/workout/new", requirePage, async function(req, res)
     return res.status(400).render("custom", {title: "Log your own workout", types: types, form: b, error: error});
 
   const log = {
-    user_id: uid, workout_id: null, title: title, type_id: typeId, log_date: today(),
-    duration_min: duration, intensity: intensity, feeling: feeling,
+    user_id: uid, workout_id: null, title: title, type_id: typeId, log_date: logDate,
+    duration_min: duration, distance_mi: distance, intensity: intensity, feeling: feeling,
     notes: (b.notes || "").trim().slice(0, 2000) || null,
     next_time: (b.next_time || "").trim().slice(0, 1000) || null
   };
@@ -495,10 +531,16 @@ app.post("/workout/:id/finish", requirePage, async function(req, res)
   const duration = b.duration_min === "" || b.duration_min === undefined ? workout.duration_min : whole(b.duration_min, 1, 1000);
   const intensity = whole(b.intensity, 1, 5);
   const feeling = whole(b.feeling, 1, 5);
+  const logDate = validDate(b.log_date);
+  const distance = workout.type === "Running" ? distanceOrNull(b.distance_mi) : null;
 
   let error = null;
   if(duration === null)
     error = "Duration must be a whole number of minutes.";
+  else if(logDate === null)
+    error = "Please choose a real date that is not in the future.";
+  else if(distance === undefined)
+    error = "Distance must be a number of miles greater than 0.";
   else if(!intensity || !feeling)
     error = "Please choose how intense it was and how you felt.";
 
@@ -509,7 +551,8 @@ app.post("/workout/:id/finish", requirePage, async function(req, res)
     if(weight === undefined)
       error = "Weights must be numbers between 0 and 2000.";
     const note = (b["note_" + ex.id] || "").trim().slice(0, 255);
-    entries.push([ex.position, ex.name, ex.target, weight === undefined ? null : weight, note || null]);
+    const done = (b["done_" + ex.id] || "").trim().slice(0, 50);     // sets x reps (or time) really done
+    entries.push([ex.position, ex.name, ex.target, done || null, weight === undefined ? null : weight, note || null]);
   });
 
   if(error)
@@ -522,14 +565,15 @@ app.post("/workout/:id/finish", requirePage, async function(req, res)
 
   const log = {
     user_id: req.session.userId, workout_id: workout.id, title: workout.title,
-    type_id: workout.type_id, log_date: today(), duration_min: duration,
+    type_id: workout.type_id, log_date: logDate, duration_min: duration,
+    distance_mi: distance,
     intensity: intensity, feeling: feeling,
     notes: (b.notes || "").trim().slice(0, 2000) || null,
     next_time: (b.next_time || "").trim().slice(0, 1000) || null
   };
   const [result] = await db.query("INSERT INTO workout_logs SET ?", log);
   if(entries.length > 0)
-    await db.query("INSERT INTO log_entries (log_id, position, name, target, weight, note) VALUES ?",
+    await db.query("INSERT INTO log_entries (log_id, position, name, target, done, weight, note) VALUES ?",
       [entries.map(function(e) { return [result.insertId].concat(e); })]);
   res.redirect("/history?saved=1");
 });
@@ -577,7 +621,7 @@ app.get("/history", requirePage, async function(req, res)
   const monthKey = function(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); };
 
   // The sessions listed under the calendar: one day, or all of them (newest first)
-  let sql = "SELECT l.id, l.title, l.log_date, l.duration_min, l.intensity, l.feeling, l.notes, l.next_time, t.name AS type " +
+  let sql = "SELECT l.id, l.title, l.log_date, l.duration_min, l.distance_mi, l.intensity, l.feeling, l.notes, l.next_time, t.name AS type " +
     "FROM workout_logs l INNER JOIN workout_types t ON l.type_id = t.id WHERE l.user_id = ?";
   const params = [uid];
   if(day)
@@ -592,7 +636,7 @@ app.get("/history", requirePage, async function(req, res)
   if(logs.length > 0)
   {
     const [entries] = await db.query(
-      "SELECT log_id, name, target, weight, note FROM log_entries WHERE log_id IN (?) ORDER BY log_id, position",
+      "SELECT log_id, name, target, done, weight, note FROM log_entries WHERE log_id IN (?) ORDER BY log_id, position",
       [logs.map(function(l) { return l.id; })]);
     entries.forEach(function(e)
     {
@@ -607,6 +651,124 @@ app.get("/history", requirePage, async function(req, res)
     day: day, logs: logs, entriesOf: entriesOf,
     saved: req.query.saved === "1"
   });
+});
+
+// ---------- EDIT A FINISHED SESSION ----------
+// Finds a session of the logged in user (a user can only open their own)
+async function findLog(req)
+{
+  const id = whole(req.params.id, 1, 2147483647);
+  if(!id)
+    return null;
+  const [rows] = await db.query(
+    "SELECT l.id, l.workout_id, l.title, l.log_date, l.duration_min, l.distance_mi, l.intensity, " +
+    "l.feeling, l.notes, l.next_time, t.name AS type " +
+    "FROM workout_logs l INNER JOIN workout_types t ON l.type_id = t.id " +
+    "WHERE l.id = ? AND l.user_id = ?", [id, req.session.userId]);
+  return rows[0] || null;
+}
+
+// The exercises of a session. canWeigh tells if the weight box is shown for that exercise.
+async function editEntries(log)
+{
+  const [entries] = await db.query(
+    "SELECT id, position, name, target, done, weight, note FROM log_entries WHERE log_id = ? ORDER BY position", [log.id]);
+  let weighted = null;                  // null = your own workout: every exercise can have a weight
+  if(log.workout_id)
+  {
+    const [ex] = await db.query(
+      "SELECT name FROM workout_exercises WHERE workout_id = ? AND uses_weight = 1", [log.workout_id]);
+    weighted = ex.map(function(e) { return e.name; });
+  }
+  entries.forEach(function(e)
+  {
+    e.canWeigh = weighted === null || weighted.includes(e.name) || e.weight !== null;
+  });
+  return entries;
+}
+
+// The values shown in the form: what is saved, or what the user just typed if there was an error
+function editValues(log, entries, body)
+{
+  const v = body || {
+    title: log.title, log_date: log.log_date, duration_min: log.duration_min === null ? "" : log.duration_min,
+    distance_mi: log.distance_mi === null ? "" : Number(log.distance_mi),
+    intensity: log.intensity, feeling: log.feeling, notes: log.notes || "", next_time: log.next_time || ""
+  };
+  if(!body)
+    entries.forEach(function(e)
+    {
+      v["done_" + e.id] = e.done !== null ? e.done : (e.target || "");
+      v["weight_" + e.id] = e.weight === null ? "" : Number(e.weight);
+      v["note_" + e.id] = e.note || "";
+    });
+  return v;
+}
+
+app.get("/history/:id/edit", requirePage, async function(req, res)
+{
+  const log = await findLog(req);
+  if(!log)
+    return res.status(404).render("message", {title: "Not found", message: "That session does not exist."});
+  const entries = await editEntries(log);
+  res.render("edit", {title: "Edit session", log: log, entries: entries, v: editValues(log, entries), error: null});
+});
+
+app.post("/history/:id/edit", requirePage, async function(req, res)
+{
+  const log = await findLog(req);
+  if(!log)
+    return res.status(404).render("message", {title: "Not found", message: "That session does not exist."});
+  const entries = await editEntries(log);
+  const b = req.body;
+
+  const title = log.workout_id ? log.title : (b.title || "").trim();     // only your own workouts can be renamed
+  const logDate = validDate(b.log_date);
+  const duration = b.duration_min === "" ? null : whole(b.duration_min, 1, 1000);
+  const distance = log.type === "Running" ? distanceOrNull(b.distance_mi) : null;
+  const intensity = whole(b.intensity, 1, 5);
+  const feeling = whole(b.feeling, 1, 5);
+
+  let error = null;
+  if(title.length < 1 || title.length > 100)
+    error = "Please give the workout a name (up to 100 characters).";
+  else if(logDate === null)
+    error = "Please choose a real date that is not in the future.";
+  else if(b.duration_min !== "" && duration === null)
+    error = "Duration must be a whole number of minutes.";
+  else if(distance === undefined)
+    error = "Distance must be a number of miles greater than 0.";
+  else if(!intensity || !feeling)
+    error = "Please choose how intense it was and how you felt.";
+
+  const newWeights = {};
+  entries.forEach(function(e)
+  {
+    const weight = e.canWeigh ? weightOrNull(b["weight_" + e.id]) : null;
+    if(weight === undefined)
+      error = "Weights must be numbers between 0 and 2000.";
+    newWeights[e.id] = weight;
+  });
+
+  if(error)
+    return res.status(400).render("edit", {title: "Edit session", log: log, entries: entries, v: editValues(log, entries, b), error: error});
+
+  await db.query(
+    "UPDATE workout_logs SET title = ?, log_date = ?, duration_min = ?, distance_mi = ?, intensity = ?, " +
+    "feeling = ?, notes = ?, next_time = ? WHERE id = ? AND user_id = ?",
+    [title, logDate, duration, distance, intensity, feeling,
+     (b.notes || "").trim().slice(0, 2000) || null, (b.next_time || "").trim().slice(0, 1000) || null,
+     log.id, req.session.userId]);
+
+  for(const e of entries)
+  {
+    // "What you did" only exists for exercises that came with a target
+    const done = e.target ? ((b["done_" + e.id] || "").trim().slice(0, 50) || null) : e.done;
+    await db.query("UPDATE log_entries SET done = ?, weight = ?, note = ? WHERE id = ? AND log_id = ?",
+      [done, newWeights[e.id], (b["note_" + e.id] || "").trim().slice(0, 255) || null, e.id, log.id]);
+  }
+
+  res.redirect("/history?day=" + logDate + "&saved=1");
 });
 
 app.post("/history/:id/delete", requirePage, async function(req, res)
