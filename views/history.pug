@@ -1,0 +1,74 @@
+extends layout
+
+block content
+  h2 Your workout history
+
+  if saved
+    #message.ok Workout saved! Great job.
+
+  //- Calendar: days with a dot have at least one finished session
+  .calendar
+    .cal-head
+      a(href="/history?month=" + prevMonth) ◀
+      strong= monthLabel
+      a(href="/history?month=" + nextMonth) ▶
+    table
+      thead
+        tr
+          each name in ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+            th= name
+      tbody
+        each week in weeks
+          tr
+            each cell in week
+              if cell
+                td(class=[cell.isToday ? "today" : "", cell.isSelected ? "selected" : "", cell.count > 0 ? "done" : ""])
+                  a(href="/history?day=" + cell.date)
+                    = cell.day
+                    if cell.count > 0
+                      span.dot ●
+              else
+                td.empty
+
+  if day
+    p.menu Showing #{niceDate(day)} ·
+      a(href="/history")  show all sessions
+  else
+    p.menu Showing your latest sessions. Click a day on the calendar to see just that day.
+
+  if logs.length === 0
+    .card
+      p No sessions here yet.
+      p
+        a(href="/dashboard") Go pick a workout
+  else
+    each l in logs
+      .card.session
+        h3= l.title
+        p #{niceDate(l.log_date)} · #{l.type}
+          if l.duration_min
+            |  · #{l.duration_min} min
+        p Felt: #{feelingLabels[l.feeling]} · intensity #{dots(l.intensity)}
+
+        if entriesOf[l.id]
+          table.entries
+            each e in entriesOf[l.id]
+              tr
+                td= e.name
+                td= e.target
+                td
+                  if e.weight !== null
+                    = Number(e.weight) + " lb"
+                td= e.note
+
+        if l.notes
+          p.note-text
+            strong Notes:
+            |  #{l.notes}
+        if l.next_time
+          p.note-text
+            strong Next time:
+            |  #{l.next_time}
+
+        form(action="/history/" + l.id + "/delete" method="post" onsubmit="return confirm('Delete this session?')")
+          button.link-btn(type="submit") Delete

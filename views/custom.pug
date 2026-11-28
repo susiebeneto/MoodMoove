@@ -1,0 +1,47 @@
+extends layout
+include mixins
+
+block content
+  h2 Log your own workout
+  p.center Did something that is not on the list? Save it here so it shows up in your history.
+
+  if error
+    #message.error= error
+
+  form.form-wide(action="/workout/new" method="post")
+    label(for="title") Workout name
+    input(type="text" id="title" name="title" maxlength="100" required value=form.title)
+
+    label(for="type_id") Type of workout
+    select(id="type_id" name="type_id" required)
+      option(value="") Choose one...
+      each t in types
+        option(value=t.id selected=(String(form.type_id) === String(t.id)))= t.name
+
+    label(for="duration_min") Total time (minutes)
+    input(type="number" id="duration_min" name="duration_min" min="1" max="1000" value=form.duration_min)
+
+    h2 Exercises (optional)
+    each i in [1, 2, 3, 4, 5, 6]
+      .exercise
+        label(for="ex_name_" + i) Exercise #{i}
+        input(type="text" id="ex_name_" + i name=("ex_name_" + i) maxlength="100" value=form["ex_name_" + i] placeholder="For example: Bench press")
+        label(for="ex_weight_" + i) Weight (lb)
+        input(type="number" id="ex_weight_" + i name=("ex_weight_" + i) step="0.5" min="0" max="2000" value=form["ex_weight_" + i])
+        label(for="ex_note_" + i) Sets, reps or note
+        input(type="text" id="ex_note_" + i name=("ex_note_" + i) maxlength="255" value=form["ex_note_" + i] placeholder="For example: 4 x 8")
+
+    h2 How did it go?
+    label How intense was it? (1 = easy, 5 = brutal)
+    +rating("intensity", {1: "1", 2: "2", 3: "3", 4: "4", 5: "5"}, form.intensity)
+
+    label How did you feel?
+    +rating("feeling", feelingLabels, form.feeling)
+
+    label(for="notes") Notes
+    textarea(id="notes" name="notes" rows="4" maxlength="2000")= form.notes
+
+    label(for="next_time") Try this next time
+    textarea(id="next_time" name="next_time" rows="2" maxlength="1000")= form.next_time
+
+    input.btn(type="submit" value="Save workout")

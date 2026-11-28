@@ -1,253 +1,209 @@
-const express = require("express");          // imports express 
-const session = require("express-session");  // remembers who is logged in
-const crypt = require("crypto");             // used to hash passwords (I changed this to look like Dr. James' example)
-const mysql = require("mysql2");             // same package used in class
-const config = require("./db-config");       // database info + session secret
+const express = require("express");   // imports express
+const session = require("express-session"); // remembers who is logged in
+const MySQLStore = require("express-mysql-session")(session); // keeps sessions in MySQL
+const rateLimit = require("express-rate-limit"); // slows down password guessing
+const bcrypt = require("bcrypt");     // stores passwords encrypted
+const mysql = require("mysql2");      // same package used in class
+const path = require("path");
+const config = require("./config");
 
 const app = express();
+app.set("trust proxy", 1);            // the hosting service sits in front of the app
 
-// ---------- PASSWORD HASHING SETTINGS ----------
-const hashRounds = 100;   // number of iterations
-const hashLength = 64;    // length of the hash in bytes
-const salt = "salt";      // fixed salt added to every password before hashing
-
-// Turns a plain password into a hash 
-function hashPassword(plainPass)
-{
-  return crypt.pbkdf2Sync(plainPass, salt, hashRounds, hashLength, "sha512").toString("hex");
-}
-
-// Reads the data sent by HTML forms and puts it in req.body
-app.use(express.urlencoded({extended: true}));
-app.use(express.json());
-
-// ---------- SESSION SETUP ----------
-// The data we store in req.session (userId, username, email) stays on the server and is linked to that cookie, so it is remembered between pages.
-app.use(session({
-  secret: config.sessionSecret,   // used to sign the session cookie
-  resave: false,                  // do not save the session if nothing changed
-  saveUninitialized: false,       // do not create sessions for visitors who never log in
-  cookie: {
-    maxAge: 60000 * 60,           // cookie expires after 1 hour (in milliseconds)
-    httpOnly: true,               // JavaScript in the browser cannot read the cookie (protects against XSS)
-    secure: false                 // set to true only when the site uses HTTPS
-  }
-}));
-
-app.use(express.static("public"));
-
-// ---------- DATABASE CONNECTION ----------
-const conn = mysql.createConnection(config.database);
-conn.connect(function(err)
+// A pool works like the connection from class (conn.query) but keeps several
+// connections open and reconnects by itself, which a public site needs.
+const conn = mysql.createPool(config.database);
+conn.getConnection(function(err, connection)
 {
   if(err)
     console.log("Couldnt connect to MySQL", err);
   else
+  {
     console.log("Database connection established");
+    connection.release();
+  }
 });
 
-// Makes text safe to place inside HTML 
+app.use(express.urlencoded({extended: true})); // reads data sent by HTML forms (req.body)
+app.use(express.json());
+app.use(session({
+  secret: config.sessionSecret,
+  store: new MySQLStore({}, conn),    // sessions survive restarts
+  resave: false,
+  saveUninitialized: false,
+  cookie: {maxAge: 1000 * 60 * 60 * 24 * 7, sameSite: "lax", secure: "auto"}
+}));
+app.use(express.static("public"));    // pages live in the public folder
+
+// Pug templates (the views folder) build the pages that show data from the database
+app.set("view engine", "pug");
+app.set("views", path.join(__dirname, "views"));
+
+// At most 30 login/register attempts per 15 minutes from the same address
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: function(req, res)
+  {
+    if(req.path === "/login")
+      loginError(res, "slow");
+    else
+      registerError(res, "slow");
+  }
+});
+
+// Makes text safe to place inside HTML
 function esc(text)
 {
   return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;")
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-// Middleware for HTML pages: if nobody is logged in, send them to the login page.
 
-function requirePageLogin(req, res, next)
+// Builds a small page that shows a message and links (used for every response of /register and /login)
+function messagePage(title, message, links)
 {
-  if(!req.session.userId)
-    return res.redirect("/login.html?error=needlogin");
-  next();
+  return "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8' />" +
+    "<meta name='viewport' content='width=device-width, initial-scale=1' />" +
+    "<title>" + esc(title) + " &middot; MoodMove</title>" +
+    "<link rel='stylesheet' href='/css/styles.css' /></head><body>" +
+    "<h1 class='logo'>MoodMove</h1>" +
+    "<p class='theme-toggle-wrap'><button id='theme_toggler' type='button'>Dark mode</button></p>" +
+    "<h2>" + esc(title) + "</h2>" +
+    "<div class='card'><p>" + esc(message) + "</p></div>" +
+    "<p class='menu'>" + links + "</p>" +
+    "<script src='/js/theme.js'></script></body></html>";
+}
+
+const loginLink = "<a href='/login.html'>Back to the login page</a>";
+const registerLink = "<a href='/register.html'>Back to the registration form</a>";
+
+const registerMessages = {
+  username: "Username must be 3 to 30 characters: letters, numbers and _ only.",
+  email: "Please enter a valid email address.",
+  short: "Password must be at least 8 characters.",
+  match: "The two passwords do not match.",
+  taken: "That username or email is already registered.",
+  slow: "Too many attempts. Please wait a few minutes and try again.",
+  server: "Something went wrong on our side. Please try again."
+};
+
+function registerError(res, code)
+{
+  const status = (code === "server") ? 500 : (code === "slow" ? 429 : 400);
+  res.status(status).send(messagePage("Registration failed", registerMessages[code], registerLink));
+}
+
+function loginError(res, code)
+{
+  if(code === "slow")
+    return res.status(429).send(messagePage("Login failed",
+      "Too many attempts. Please wait a few minutes and try again.", loginLink));
+  if(code === "server")
+    return res.status(500).send(messagePage("Login failed",
+      "Something went wrong on our side. Please try again.", loginLink));
+  res.status(401).send(messagePage("Login failed", "The login credentials were incorrect.", loginLink));
 }
 
 // ---------- REGISTER ----------
-// ---------- REGISTER ----------
-// The form in register.html sends a POST request here
-app.post("/register", function(req, res)
+app.post("/register", authLimiter, function(req, res)
 {
-  // Read the form fields (name="..." in the HTML) and clean them up
   const username = (req.body.username || "").trim();
   const email = (req.body.email || "").trim().toLowerCase();
   const password = req.body.password || "";
   const confirm = req.body.confirm || "";
 
-  // Validation: on a problem, go back to the form with an error code
-  // (js/forms.js turns the code into a message)
   if(!/^[A-Za-z0-9_]{3,30}$/.test(username))
-    return res.redirect("/register.html?error=username");
+    return registerError(res, "username");
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 100)
-    return res.redirect("/register.html?error=email");
+    return registerError(res, "email");
   if(password.length < 8)
-    return res.redirect("/register.html?error=short");
+    return registerError(res, "short");
   if(password !== confirm)
-    return res.redirect("/register.html?error=match");
+    return registerError(res, "match");
 
-  // Check that the username or email is not already used.
-  // The ? placeholders help prevent SQL injection.
+  // ? placeholders help prevent sql injection
   conn.query("SELECT id FROM users WHERE username = ? OR email = ?",
     [username, email], function(err, rows)
   {
     if(err)
     {
       console.log("there was an error in your query", err);
-      return res.redirect("/register.html?error=server");
+      return registerError(res, "server");
     }
     if(rows.length > 0)
-      return res.redirect("/register.html?error=taken");
+      return registerError(res, "taken");
 
-    // Never store the real password: store a hash of it
-    const hash = hashPassword(password);
-
-    // A javascript object holds the column names and values
-    const user = {username: username, email: email, password_hash: hash};
-    conn.query("INSERT INTO users SET ?", user, function(err, result)
+    bcrypt.hash(password, 10, function(err, hash)
     {
       if(err)
+        return registerError(res, "server");
+
+      // a javascript object holds the column names and values
+      const user = {username: username, email: email, password_hash: hash};
+      conn.query("INSERT INTO users SET ?", user, function(err, result)
       {
-        if(err.code === "ER_DUP_ENTRY")   // someone registered the same name at the same time
-          return res.redirect("/register.html?error=taken");
-        console.log("there was an error in your insert", err);
-        return res.redirect("/register.html?error=server");
-      }
-      // Success: go to the login page, which shows "You have successfully registered"
-      // (the message is displayed by js/forms.js and the page has the login link/form)
-      res.redirect("/login.html?registered=1");
+        if(err)
+        {
+          if(err.code === "ER_DUP_ENTRY")
+            return registerError(res, "taken");
+          console.log("there was an error in your insert", err);
+          return registerError(res, "server");
+        }
+        res.send(messagePage("Registration", "You have successfully registered", "<a href='/login.html'>Go to the login page</a>"));
+      });
     });
   });
 });
 
 // ---------- LOGIN ----------
-// The form in login.html sends a POST request here
-app.post("/login", function(req, res)
+app.post("/login", authLimiter, function(req, res)
 {
-  const who = (req.body.who || "").trim();   // username or email
+  const who = (req.body.who || req.body.username || "").trim();   // the username (an email also works)
   const password = req.body.password || "";
 
-  conn.query("SELECT id, username, email, password_hash FROM users WHERE username = ? OR email = ?",
+  conn.query("SELECT id, username, password_hash FROM users WHERE username = ? OR email = ?",
     [who, who.toLowerCase()], function(err, rows)
   {
     if(err)
     {
       console.log("there was an error in your query", err);
-      return res.redirect("/login.html?error=server");
+      return loginError(res, "server");
     }
-    // Same error for every kind of failure (does not reveal which part was wrong).
-    // login.html shows "The login credentials were incorrect" with the form again.
-    if(rows.length === 0)                    // no such user
-      return res.redirect("/login.html?error=invalid");
+    if(rows.length === 0)
+      return loginError(res, "invalid");
 
-    // Hash the typed password the same way and compare it with the stored hash
-    if(hashPassword(password) !== rows[0].password_hash)   // wrong password
-      return res.redirect("/login.html?error=invalid");
+    bcrypt.compare(password, rows[0].password_hash, function(err, same)
+    {
+      if(err || !same)
+        return loginError(res, "invalid");
 
-    // ---- SESSION VARIABLES ----
-    // Login was correct: store the user's data in the session.
-    // These values are now available on every later request from this browser.
-    req.session.userId = rows[0].id;
-    req.session.username = rows[0].username;
-    req.session.email = rows[0].email;
-
-    // Go straight to the dashboard; it shows "You have logged in successfully"
-    res.redirect("/dashboard?loggedin=1");
+      req.session.userId = rows[0].id;
+      req.session.username = rows[0].username;
+      res.send(messagePage("Login", "You have logged in successfully",
+        "<a href='/dashboard'>Go to your dashboard</a> | <a href='/swipe.html'>Swipe workouts</a>"));
+    });
   });
-});
-
-
-// ---------- PROFILE (only for logged in users) ----------
-// Reads the username and email) from the SESSION variables saved at login, so the user's name can be shown on a page other than the login page.
-app.get("/profile", requirePageLogin, function(req, res)
-{
-  res.send(
-    "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8' />" +
-    "<meta name='viewport' content='width=device-width, initial-scale=1' />" +
-    "<title>Profile &middot; MoodMove</title>" +
-    "<link rel='stylesheet' href='/css/styles.css' /></head><body>" +
-    "<h1 class='logo'>MoodMove</h1>" +
-    // Menu with the logout link
-    "<p class='menu'><a href='/index.html'>Home</a> | <a href='/about.html'>About</a> | " +
-    "<a href='/dashboard'>Dashboard</a> | <a href='/swipe.html'>Swipe</a> | " +
-    "<a href='/profile'>Profile</a> | <a href='/logout'>Log out</a></p>" +
-    "<p class='theme-toggle-wrap'><button id='theme_toggler' type='button'>Dark mode</button></p>" +
-    "<h2>Your profile</h2>" +
-    "<div class='card'>" +
-    // esc() is used because the values come from the user
-    "<h3>Welcome, " + esc(req.session.username) + "!</h3>" +
-    "<p><strong>Username:</strong> " + esc(req.session.username) + "</p>" +
-    "<p><strong>Email:</strong> " + esc(req.session.email) + "</p>" +
-    "</div>" +
-    "<p class='menu'><a href='/logout'>Log out</a></p>" +
-    "<script src='/js/theme.js'></script></body></html>"
-  );
 });
 
 // ---------- LOGOUT ----------
-// Reached when the user clicks a "Log out" link. It destroys the session.
 app.get("/logout", function(req, res)
 {
-  req.session.destroy(function(err)
+  req.session.destroy(function()
   {
-    res.clearCookie("connect.sid");   // also remove the session cookie from the browser
-    res.send("You have been logged out. <a href='/login.html'>Log in again</a>");
+    res.redirect("/login.html?loggedout=1");
   });
 });
 
-// Lets the pages ask "who is logged in?" (used by the front end)
+// Lets the pages ask "who is logged in?"
 app.get("/api/me", function(req, res)
 {
   if(req.session.userId)
     res.json({loggedIn: true, username: req.session.username});
   else
     res.json({loggedIn: false});
-});
-
-// ---------- DASHBOARD ( will only show for logged in users) ----------
-app.get("/dashboard", requirePageLogin, function(req, res)
-{
-  // One random default workout (created_by IS NULL means "for everyone")
-  const sql = "SELECT w.title, w.description, w.duration_min, w.intensity, t.name AS type " +
-    "FROM workouts w INNER JOIN workout_types t ON w.type_id = t.id " +
-    "WHERE w.created_by IS NULL ORDER BY RAND() LIMIT 1";
-
-  conn.query(sql, function(err, rows)
-  {
-    if(err)
-    {
-      console.log("there was an error in your query", err);
-      return res.send("<p>Something went wrong. Try again.</p>");
-    }
-
-    let suggestion = "<p>No workouts yet.</p>";
-    if(rows.length > 0)
-    {
-      const w = rows[0];
-      suggestion = "<div class='card'>" +
-        "<h3>" + esc(w.title) + "</h3>" +
-        "<p>" + esc(w.description) + "</p>" +
-        "<p><strong>" + esc(w.type) + "</strong> &middot; " + esc(w.duration_min) +
-        " min &middot; intensity " + esc(w.intensity) + "/5</p></div>";
-    }
-
-    res.send(
-      "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8' />" +
-      "<meta name='viewport' content='width=device-width, initial-scale=1' />" +
-      "<title>Dashboard &middot; MoodMove</title>" +
-      "<link rel='stylesheet' href='/css/styles.css' /></head><body>" +
-      "<h1 class='logo'>MoodMove</h1>" +
-      "<p class='menu'><a href='/index.html'>Home</a> | <a href='/about.html'>About</a> | " +
-      "<a href='/swipe.html'>Swipe</a> | <a href='/profile'>Profile</a> | " +
-      "<a href='/logout'>Log out</a></p>" +
-      "<p class='theme-toggle-wrap'><button id='theme_toggler' type='button'>Dark mode</button></p>" +
-      // Success message, only shown right after logging in (?loggedin=1)
-      (req.query.loggedin ? "<div id='message' class='ok'>You have logged in successfully.</div>" : "") +
-      "<h2>Hi, " + esc(req.session.username) + "!</h2>" +
-      "<p style='text-align:center'>Today's suggested workout:</p>" +
-      suggestion +
-      "<p class='menu'><a href='/swipe.html'>Not feeling it? Swipe through more workouts</a></p>" +
-      "<script src='/js/theme.js'></script></body></html>"
-    );
-  });
 });
 
 // ---------- SWIPE ----------
@@ -324,8 +280,354 @@ app.get("/api/matches", requireLogin, function(req, res)
   });
 });
 
-// Start the web server
-app.listen(3000, function()
+// ====================================================================
+// PAGES BUILT WITH PUG: dashboard, training screen, history and calendar
+// ====================================================================
+// conn.promise() lets us write "await db.query(...)" instead of nesting callbacks,
+// which keeps pages that need several queries easy to read.
+const db = conn.promise();
+
+// Pages (not the API) send visitors who are not logged in to the login page
+function requirePage(req, res, next)
 {
-  console.log("Listening on port 3000...");
+  if(!req.session.userId)
+    return res.redirect("/login.html?error=needlogin");
+  next();
+}
+
+// Values every template can use
+const feelingLabels = {1: "Drained", 2: "Tired", 3: "Okay", 4: "Good", 5: "Great"};
+app.use(function(req, res, next)
+{
+  res.locals.username = req.session.username;
+  res.locals.feelingLabels = feelingLabels;
+  res.locals.dots = function(level) { return "●".repeat(level) + "○".repeat(5 - level); };
+  res.locals.niceDate = function(text)       // "2026-11-25" -> "Wed, Nov 25, 2026"
+  {
+    const p = String(text).split("-");
+    return new Date(p[0], p[1] - 1, p[2]).toLocaleDateString("en-US",
+      {weekday: "short", month: "short", day: "numeric", year: "numeric"});
+  };
+  next();
+});
+
+// Turns "3" into 3 if it is a whole number between min and max, otherwise null
+function whole(value, min, max)
+{
+  const n = Number(value);
+  if(value === undefined || value === "" || !Number.isInteger(n) || n < min || n > max)
+    return null;
+  return n;
+}
+
+// Turns "135.5" into 135.5, a blank into null, and anything invalid into undefined
+function weightOrNull(value)
+{
+  const text = String(value === undefined ? "" : value).trim();
+  if(text === "")
+    return null;
+  const n = Number(text);
+  if(!isFinite(n) || n < 0 || n > 2000)
+    return undefined;
+  return Math.round(n * 10) / 10;
+}
+
+function today()                              // "YYYY-MM-DD" in the computer's time zone
+{
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" +
+    String(d.getDate()).padStart(2, "0");
+}
+
+// ---------- DASHBOARD (only for logged in users) ----------
+app.get("/dashboard", requirePage, async function(req, res)
+{
+  const uid = req.session.userId;
+
+  const [suggestion] = await db.query(
+    "SELECT w.id, w.title, w.description, w.duration_min, w.intensity, t.name AS type " +
+    "FROM workouts w INNER JOIN workout_types t ON w.type_id = t.id " +
+    "WHERE w.created_by IS NULL ORDER BY RAND() LIMIT 1");
+
+  const [matches] = await db.query(
+    "SELECT w.id, w.title, w.duration_min, t.name AS type " +
+    "FROM swipes s INNER JOIN workouts w ON s.workout_id = w.id " +
+    "INNER JOIN workout_types t ON w.type_id = t.id " +
+    "WHERE s.user_id = ? AND s.action = 'like' AND s.swiped_on = CURDATE() ORDER BY s.id DESC", [uid]);
+
+  const [recent] = await db.query(
+    "SELECT l.id, l.title, l.log_date, l.feeling, l.intensity, t.name AS type " +
+    "FROM workout_logs l INNER JOIN workout_types t ON l.type_id = t.id " +
+    "WHERE l.user_id = ? ORDER BY l.log_date DESC, l.id DESC LIMIT 3", [uid]);
+
+  const [[stats]] = await db.query(
+    "SELECT COUNT(*) AS total, " +
+    "COALESCE(SUM(log_date >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)), 0) AS week, " +
+    "COALESCE(SUM(DATE_FORMAT(log_date, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m')), 0) AS month " +
+    "FROM workout_logs WHERE user_id = ?", [uid]);
+
+  res.render("dashboard", {
+    title: "Dashboard",
+    suggestion: suggestion[0],
+    matches: matches,
+    recent: recent,
+    stats: {total: Number(stats.total), week: Number(stats.week), month: Number(stats.month)}
+  });
+});
+
+// ---------- TRAINING SCREEN ----------
+// What the user lifted the last time, for each exercise name (shown as a hint)
+async function lastWeights(userId, names)
+{
+  const last = {};
+  if(names.length === 0)
+    return last;
+  const [rows] = await db.query(
+    "SELECT e.name, e.weight, l.log_date FROM log_entries e " +
+    "INNER JOIN workout_logs l ON e.log_id = l.id " +
+    "WHERE l.user_id = ? AND e.weight IS NOT NULL AND e.name IN (?) " +
+    "ORDER BY l.log_date DESC, l.id DESC", [userId, names]);
+  rows.forEach(function(r)
+  {
+    if(!(r.name in last))
+      last[r.name] = r;
+  });
+  return last;
+}
+
+async function findWorkout(req)
+{
+  const id = whole(req.params.id, 1, 2147483647);
+  if(!id)
+    return null;
+  const [rows] = await db.query(
+    "SELECT w.id, w.title, w.description, w.duration_min, w.intensity, w.type_id, t.name AS type " +
+    "FROM workouts w INNER JOIN workout_types t ON w.type_id = t.id " +
+    "WHERE w.id = ? AND (w.created_by IS NULL OR w.created_by = ?)", [id, req.session.userId]);
+  return rows[0] || null;
+}
+
+// Log your own workout (any type, any exercises). Registered before /workout/:id.
+app.get("/workout/new", requirePage, async function(req, res)
+{
+  const [types] = await db.query("SELECT id, name FROM workout_types ORDER BY id");
+  res.render("custom", {title: "Log your own workout", types: types, form: {}, error: null});
+});
+
+app.post("/workout/new", requirePage, async function(req, res)
+{
+  const uid = req.session.userId;
+  const b = req.body;
+  const [types] = await db.query("SELECT id, name FROM workout_types ORDER BY id");
+
+  const title = (b.title || "").trim();
+  const typeId = whole(b.type_id, 1, 2147483647);
+  const duration = b.duration_min === "" ? null : whole(b.duration_min, 1, 1000);
+  const intensity = whole(b.intensity, 1, 5);
+  const feeling = whole(b.feeling, 1, 5);
+
+  let error = null;
+  if(title.length < 1 || title.length > 100)
+    error = "Please give the workout a name (up to 100 characters).";
+  else if(!typeId || !types.some(function(t) { return t.id === typeId; }))
+    error = "Please choose a type of workout.";
+  else if(b.duration_min !== "" && duration === null)
+    error = "Duration must be a whole number of minutes.";
+  else if(!intensity || !feeling)
+    error = "Please choose how intense it was and how you felt.";
+
+  const entries = [];
+  for(let i = 1; i <= 6 && !error; i++)
+  {
+    const name = (b["ex_name_" + i] || "").trim().slice(0, 100);
+    const weight = weightOrNull(b["ex_weight_" + i]);
+    const note = (b["ex_note_" + i] || "").trim().slice(0, 255);
+    if(weight === undefined)
+      error = "Weights must be numbers between 0 and 2000.";
+    else if(name !== "")
+      entries.push([entries.length + 1, name, null, weight, note || null]);
+  }
+
+  if(error)
+    return res.status(400).render("custom", {title: "Log your own workout", types: types, form: b, error: error});
+
+  const log = {
+    user_id: uid, workout_id: null, title: title, type_id: typeId, log_date: today(),
+    duration_min: duration, intensity: intensity, feeling: feeling,
+    notes: (b.notes || "").trim().slice(0, 2000) || null,
+    next_time: (b.next_time || "").trim().slice(0, 1000) || null
+  };
+  const [result] = await db.query("INSERT INTO workout_logs SET ?", log);
+  if(entries.length > 0)
+    await db.query("INSERT INTO log_entries (log_id, position, name, target, weight, note) VALUES ?",
+      [entries.map(function(e) { return [result.insertId].concat(e); })]);
+  res.redirect("/history?saved=1");
+});
+
+app.get("/workout/:id", requirePage, async function(req, res)
+{
+  const workout = await findWorkout(req);
+  if(!workout)
+    return res.status(404).render("message", {title: "Not found", message: "That workout does not exist."});
+
+  const [exercises] = await db.query(
+    "SELECT id, position, name, target, uses_weight FROM workout_exercises WHERE workout_id = ? ORDER BY position",
+    [workout.id]);
+  const last = await lastWeights(req.session.userId, exercises.map(function(e) { return e.name; }));
+
+  res.render("workout", {
+    title: workout.title, workout: workout, exercises: exercises, last: last, form: {}, error: null
+  });
+});
+
+// Saves a finished session: one row in workout_logs and one row per exercise in log_entries
+app.post("/workout/:id/finish", requirePage, async function(req, res)
+{
+  const workout = await findWorkout(req);
+  if(!workout)
+    return res.status(404).render("message", {title: "Not found", message: "That workout does not exist."});
+
+  const b = req.body;
+  const [exercises] = await db.query(
+    "SELECT id, position, name, target, uses_weight FROM workout_exercises WHERE workout_id = ? ORDER BY position",
+    [workout.id]);
+
+  const duration = b.duration_min === "" || b.duration_min === undefined ? workout.duration_min : whole(b.duration_min, 1, 1000);
+  const intensity = whole(b.intensity, 1, 5);
+  const feeling = whole(b.feeling, 1, 5);
+
+  let error = null;
+  if(duration === null)
+    error = "Duration must be a whole number of minutes.";
+  else if(!intensity || !feeling)
+    error = "Please choose how intense it was and how you felt.";
+
+  const entries = [];
+  exercises.forEach(function(ex)
+  {
+    const weight = ex.uses_weight ? weightOrNull(b["weight_" + ex.id]) : null;
+    if(weight === undefined)
+      error = "Weights must be numbers between 0 and 2000.";
+    const note = (b["note_" + ex.id] || "").trim().slice(0, 255);
+    entries.push([ex.position, ex.name, ex.target, weight === undefined ? null : weight, note || null]);
+  });
+
+  if(error)
+  {
+    const last = await lastWeights(req.session.userId, exercises.map(function(e) { return e.name; }));
+    return res.status(400).render("workout", {
+      title: workout.title, workout: workout, exercises: exercises, last: last, form: b, error: error
+    });
+  }
+
+  const log = {
+    user_id: req.session.userId, workout_id: workout.id, title: workout.title,
+    type_id: workout.type_id, log_date: today(), duration_min: duration,
+    intensity: intensity, feeling: feeling,
+    notes: (b.notes || "").trim().slice(0, 2000) || null,
+    next_time: (b.next_time || "").trim().slice(0, 1000) || null
+  };
+  const [result] = await db.query("INSERT INTO workout_logs SET ?", log);
+  if(entries.length > 0)
+    await db.query("INSERT INTO log_entries (log_id, position, name, target, weight, note) VALUES ?",
+      [entries.map(function(e) { return [result.insertId].concat(e); })]);
+  res.redirect("/history?saved=1");
+});
+
+// ---------- HISTORY + CALENDAR ----------
+app.get("/history", requirePage, async function(req, res)
+{
+  const uid = req.session.userId;
+  const now = today();
+
+  // Which month the calendar shows (?month=2026-11) and which day is selected (?day=2026-11-25)
+  let month = /^\d{4}-(0[1-9]|1[0-2])$/.test(req.query.month || "") ? req.query.month : now.slice(0, 7);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(req.query.day || "") ? req.query.day : null;
+  if(day && !req.query.month)
+    month = day.slice(0, 7);
+
+  const year = Number(month.slice(0, 4));
+  const mon = Number(month.slice(5, 7));
+  const daysInMonth = new Date(year, mon, 0).getDate();
+  const firstWeekday = new Date(year, mon - 1, 1).getDay();      // 0 = Sunday
+
+  const [counts] = await db.query(
+    "SELECT log_date, COUNT(*) AS c FROM workout_logs " +
+    "WHERE user_id = ? AND DATE_FORMAT(log_date, '%Y-%m') = ? GROUP BY log_date", [uid, month]);
+  const sessionsOn = {};
+  counts.forEach(function(r) { sessionsOn[r.log_date] = Number(r.c); });
+
+  // Calendar cells, a row of 7 per week; null = empty cell
+  const cells = [];
+  for(let i = 0; i < firstWeekday; i++)
+    cells.push(null);
+  for(let d = 1; d <= daysInMonth; d++)
+  {
+    const date = month + "-" + String(d).padStart(2, "0");
+    cells.push({day: d, date: date, count: sessionsOn[date] || 0, isToday: date === now, isSelected: date === day});
+  }
+  while(cells.length % 7 !== 0)
+    cells.push(null);
+  const weeks = [];
+  for(let i = 0; i < cells.length; i += 7)
+    weeks.push(cells.slice(i, i + 7));
+
+  const prev = new Date(year, mon - 2, 1);
+  const next = new Date(year, mon, 1);
+  const monthKey = function(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); };
+
+  // The sessions listed under the calendar: one day, or all of them (newest first)
+  let sql = "SELECT l.id, l.title, l.log_date, l.duration_min, l.intensity, l.feeling, l.notes, l.next_time, t.name AS type " +
+    "FROM workout_logs l INNER JOIN workout_types t ON l.type_id = t.id WHERE l.user_id = ?";
+  const params = [uid];
+  if(day)
+  {
+    sql += " AND l.log_date = ?";
+    params.push(day);
+  }
+  sql += " ORDER BY l.log_date DESC, l.id DESC LIMIT 60";
+  const [logs] = await db.query(sql, params);
+
+  const entriesOf = {};
+  if(logs.length > 0)
+  {
+    const [entries] = await db.query(
+      "SELECT log_id, name, target, weight, note FROM log_entries WHERE log_id IN (?) ORDER BY log_id, position",
+      [logs.map(function(l) { return l.id; })]);
+    entries.forEach(function(e)
+    {
+      (entriesOf[e.log_id] = entriesOf[e.log_id] || []).push(e);
+    });
+  }
+
+  res.render("history", {
+    title: "History",
+    monthLabel: new Date(year, mon - 1, 1).toLocaleDateString("en-US", {month: "long", year: "numeric"}),
+    weeks: weeks, prevMonth: monthKey(prev), nextMonth: monthKey(next),
+    day: day, logs: logs, entriesOf: entriesOf,
+    saved: req.query.saved === "1"
+  });
+});
+
+app.post("/history/:id/delete", requirePage, async function(req, res)
+{
+  const id = whole(req.params.id, 1, 2147483647);
+  if(id)
+    await db.query("DELETE FROM workout_logs WHERE id = ? AND user_id = ?", [id, req.session.userId]);
+  res.redirect("/history");
+});
+
+// Anything that goes wrong inside a route ends here (instead of crashing the server)
+app.use(function(err, req, res, next)
+{
+  console.log("there was an error", err);
+  if(res.headersSent)
+    return next(err);
+  res.status(500).render("message", {title: "Something went wrong", message: "Please go back and try again."});
+});
+
+// Start the web server
+app.listen(config.port, function()
+{
+  console.log("Listening on port " + config.port + "...");
 });

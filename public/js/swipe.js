@@ -109,6 +109,13 @@ function load_matches()
       {
         const li = document.createElement("li");
         li.textContent = m.title + " (" + m.type + ", " + m.duration_min + " min)";
+
+        // Link to the training screen for this workout
+        const start = document.createElement("a");
+        start.href = "/workout/" + m.id;
+        start.textContent = "Start";
+        li.appendChild(start);
+
         matches_list.appendChild(li);
       });
     });

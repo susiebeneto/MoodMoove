@@ -1,0 +1,25 @@
+doctype html
+html(lang="en")
+  head
+    meta(charset="UTF-8")
+    meta(name="viewport" content="width=device-width, initial-scale=1")
+    title #{title} · MoodMove
+    link(rel="stylesheet" href="/css/styles.css")
+  body
+    h1.logo MoodMove
+
+    //- Menu for logged in users (every page built with Pug extends this layout)
+    p.menu.app-menu
+      a(href="/dashboard") Dashboard
+      a(href="/swipe.html") Swipe
+      a(href="/history") History
+      a(href="/workout/new") Log your own
+      a(href="/about.html") About
+      a(href="/logout") Log out
+
+    p.theme-toggle-wrap
+      button#theme_toggler(type="button") Dark mode
+
+    block content
+
+    script(src="/js/theme.js")

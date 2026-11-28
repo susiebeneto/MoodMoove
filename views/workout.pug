@@ -1,0 +1,47 @@
+extends layout
+include mixins
+
+block content
+  h2= workout.title
+  p.center #{workout.type} · #{workout.duration_min} min · intensity #{dots(workout.intensity)}
+  if workout.description
+    p.center= workout.description
+
+  if error
+    #message.error= error
+
+  form.form-wide(action="/workout/" + workout.id + "/finish" method="post")
+    each ex in exercises
+      .exercise
+        h3= ex.name
+        if ex.target
+          p.hint Target: #{ex.target}
+        if ex.uses_weight
+          label(for="weight_" + ex.id) Weight (lb)
+          input(type="number" id="weight_" + ex.id name=("weight_" + ex.id) step="0.5" min="0" max="2000" value=form["weight_" + ex.id])
+          if last[ex.name]
+            p.hint Last time: #{Number(last[ex.name].weight)} lb (#{niceDate(last[ex.name].log_date)})
+        label(for="note_" + ex.id) Result or note (optional)
+        input(type="text" id="note_" + ex.id name=("note_" + ex.id) maxlength="255" value=form["note_" + ex.id])
+
+    h2 How did it go?
+
+    label(for="duration_min") Total time (minutes)
+    input(type="number" id="duration_min" name="duration_min" min="1" max="1000" value=(form.duration_min !== undefined ? form.duration_min : workout.duration_min))
+
+    label How intense was it? (1 = easy, 5 = brutal)
+    +rating("intensity", {1: "1", 2: "2", 3: "3", 4: "4", 5: "5"}, form.intensity)
+
+    label How did you feel?
+    +rating("feeling", feelingLabels, form.feeling)
+
+    label(for="notes") Notes about this workout
+    textarea(id="notes" name="notes" rows="4" maxlength="2000" placeholder="How it felt, what was hard, what went well...")= form.notes
+
+    label(for="next_time") Try this next time
+    textarea(id="next_time" name="next_time" rows="2" maxlength="1000" placeholder="For example: add 5 lb to the squat")= form.next_time
+
+    input.btn(type="submit" value="Finish and save workout")
+
+  p.menu
+    a(href="/swipe.html") Pick a different workout

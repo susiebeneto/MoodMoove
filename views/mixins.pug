@@ -1,0 +1,7 @@
+//- A row of 1-5 choices (used for "how intense" and "how did you feel")
+mixin rating(name, labels, selected)
+  .rating
+    each n in [1, 2, 3, 4, 5]
+      label
+        input(type="radio" name=name value=n checked=(String(selected) === String(n)) required)
+        span= labels[n]

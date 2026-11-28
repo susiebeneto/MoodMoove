@@ -220,3 +220,221 @@ a:hover {
   margin: 0 auto 40px;
   padding-left: 20px;
 }
+
+/* Pages built with Pug: menu, stats, training screen, history, calendar */
+.app-menu a {
+  margin: 0 8px;
+  display: inline-block;
+}
+.center {
+  text-align: center;
+}
+.btn-link {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 260px;
+  margin: 12px auto 6px;
+  padding: 10px;
+  text-align: center;
+  color: #F2F4F7;
+  background: var(--accent);
+  border-radius: 20px;
+}
+.btn-link:hover {
+  color: #F2F4F7;
+  opacity: 0.9;
+}
+.stats {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  margin: 16px 0;
+}
+.stat {
+  min-width: 90px;
+  padding: 10px 14px;
+  border: 2px solid var(--accent);
+  border-radius: 10px;
+  text-align: center;
+}
+.stat strong {
+  display: block;
+  font-size: 28px;
+  color: var(--accent);
+}
+.stat span {
+  font-size: 13px;
+}
+.form-wide {
+  max-width: 520px;
+  margin: 20px auto 30px;
+}
+.form-wide label {
+  display: block;
+  margin-top: 14px;
+  font-weight: bold;
+}
+.form-wide input[type="text"],
+.form-wide input[type="number"],
+.form-wide select,
+.form-wide textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  margin-top: 4px;
+  border: 2px solid var(--text-color);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-color);
+  font-family: Arial, sans-serif;
+  font-size: 16px;
+}
+.form-wide select option {
+  color: #17203A;
+}
+.form-wide input:focus,
+.form-wide select:focus,
+.form-wide textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.exercise {
+  margin: 14px 0;
+  padding: 4px 16px 14px;
+  border: 2px solid var(--accent);
+  border-radius: 10px;
+}
+.exercise h3 {
+  margin-bottom: 4px;
+}
+.hint {
+  margin: 4px 0 0;
+  font-size: 13px;
+  opacity: 0.8;
+  text-align: left;
+}
+.rating {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.form-wide .rating label {
+  display: inline-block;
+  margin: 0;
+  font-weight: normal;
+}
+.rating input {
+  position: absolute;
+  opacity: 0;
+}
+.rating span {
+  display: inline-block;
+  min-width: 34px;
+  padding: 6px 12px;
+  border: 2px solid var(--accent);
+  border-radius: 18px;
+  text-align: center;
+  cursor: pointer;
+}
+.rating input:checked + span {
+  background: var(--accent);
+  color: #F2F4F7;
+}
+.rating input:focus + span {
+  outline: 2px solid var(--text-color);
+}
+#message.error,
+#message.ok {
+  max-width: 520px;
+}
+
+/* Calendar */
+.calendar {
+  max-width: 380px;
+  margin: 10px auto;
+}
+.cal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.calendar table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.calendar th {
+  font-size: 12px;
+  padding: 4px 0;
+}
+.calendar td {
+  height: 44px;
+  padding: 0;
+  text-align: center;
+  border: 1px solid transparent;
+}
+.calendar td a {
+  display: block;
+  padding: 6px 0;
+  border-radius: 8px;
+  font-weight: normal;
+}
+.calendar td a:hover {
+  background: rgba(255, 61, 110, 0.15);
+  color: var(--text-color);
+}
+.calendar td.today a {
+  border: 2px solid var(--accent);
+}
+.calendar td.selected a {
+  background: var(--accent);
+  color: #F2F4F7;
+}
+.calendar .dot {
+  display: block;
+  font-size: 9px;
+  line-height: 8px;
+  color: var(--accent);
+}
+.calendar td.selected .dot {
+  color: #F2F4F7;
+}
+
+/* History cards */
+.session {
+  max-width: 520px;
+  text-align: left;
+}
+.session h3,
+.session p {
+  text-align: left;
+}
+.entries {
+  width: 100%;
+  margin: 8px 0;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.entries td {
+  padding: 4px 6px;
+  border-top: 1px solid rgba(128, 128, 128, 0.4);
+  text-align: left;
+}
+.note-text {
+  font-size: 14px;
+}
+.link-btn {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-family: Arial, sans-serif;
+  font-weight: bold;
+  cursor: pointer;
+  padding: 0;
+}
+.matches a {
+  margin-left: 8px;
+}

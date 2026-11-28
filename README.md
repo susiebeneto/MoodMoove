@@ -1,23 +1,28 @@
 # MoodMove
 
-A workout-suggestion website with registration, login (sessions), a `/profile` page and `/logout`.
+A workout website: create an account, get a suggested workout, swipe to find one that
+matches your mood, log your weights and notes, and look back at every session on a calendar.
 
-# How to run
-
+## Run it on your computer
 1. Install the packages: `npm install`
-2. Create the MySQL database `moodmove` and its tables (`users`, `workout_types`, `workouts`, `swipes`).
-3. Give the server the database password in ONE of these ways:
-   - **A:** copy `db-config.example.js` to `db-config.js` and fill in your MySQL password.
-   - **B:** set environment variables before starting the server:
-     `ROOTPASS` (MySQL root password) and `SESSION_SECRET` (any long phrase).
+2. Create the tables and workouts (safe to run more than once):
+   `mysql -u root -p moodmove < sql/demo_update.sql`
+3. Check that `db-config.js` has your MySQL password (this file is not uploaded to GitHub).
 4. Start the server: `node server.js`
-5. Open http://localhost:3000/register.html
+5. Open http://localhost:3000
 
-# Endpoints
+## Pages
+- `/index.html`: home
+- `/register.html` and `/login.html`: accounts
+- `/dashboard`: suggested workout, stats, today's matches, recent sessions
+- `/swipe.html`: swipe through workouts (Like adds a match with a Start link)
+- `/workout/:id`: training screen (weights, notes, intensity, how you felt)
+- `/workout/new`: log your own workout
+- `/history`: calendar and past sessions
 
-| Endpoint | What it does |
-|----------|--------------|
-| `POST /register` | Creates the account and responds "You have successfully registered." with a link to `login.html` |
-| `POST /login` | Responds "You have logged in successfully." (and stores the user in the session) or "Your login credentials were incorrect." |
-| `GET /profile` | Shows the username and email saved in the session (login required) |
-| `GET /logout` | Destroys the session |
+## Files
+- `server.js`: Express server and all the routes
+- `views/`: Pug templates for the pages that show database data
+- `public/`: HTML, CSS, JavaScript and images
+- `sql/`: database scripts
+- `db-config.js`: MySQL password (not uploaded to GitHub)

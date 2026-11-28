@@ -1,0 +1,51 @@
+extends layout
+
+block content
+  h2 Hi, #{username}!
+
+  .stats
+    .stat
+      strong= stats.week
+      span last 7 days
+    .stat
+      strong= stats.month
+      span this month
+    .stat
+      strong= stats.total
+      span all time
+
+  p.center Today's suggested workout:
+  if suggestion
+    .card
+      h3= suggestion.title
+      p= suggestion.description
+      p
+        strong= suggestion.type
+        |  · #{suggestion.duration_min} min · intensity #{dots(suggestion.intensity)}
+      a.btn.btn-link(href="/workout/" + suggestion.id) Start this workout
+  else
+    p.center No workouts yet.
+
+  p.menu
+    a(href="/swipe.html") Not feeling it? Swipe through more workouts
+
+  if matches.length > 0
+    h2 Your matches today
+    each m in matches
+      .card
+        h3= m.title
+        p #{m.type} · #{m.duration_min} min
+        a.btn.btn-link(href="/workout/" + m.id) Start
+
+  h2 Recent sessions
+  if recent.length === 0
+    .card
+      p You have not finished a workout yet. Pick one above and log your first session!
+  else
+    each l in recent
+      .card
+        h3= l.title
+        p #{niceDate(l.log_date)} · #{l.type}
+        p Felt: #{feelingLabels[l.feeling]} · intensity #{dots(l.intensity)}
+    p.menu
+      a(href="/history") See all your sessions and the calendar
