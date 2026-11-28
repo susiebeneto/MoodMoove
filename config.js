@@ -1,8 +1,3 @@
-// Settings for MoodMove. No passwords are stored in this file, so it is safe for GitHub.
-//
-// On your computer: settings come from db-config.js (not uploaded to GitHub).
-// On the hosting service: settings come from environment variables (DB_HOST, DB_USER, ...).
-
 let local = {};
 try
 {
