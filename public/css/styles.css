@@ -59,6 +59,15 @@ a:hover {
 }
 .gallery {
   text-align: center;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  align-items: center;
+}
+.gallery .photo {
+  width: 100%;
+  height: auto;
+  margin: 0;
 }
 
 /* Theme toggle button */
@@ -221,7 +230,7 @@ a:hover {
   padding-left: 20px;
 }
 
-/* Pages built with Pug: menu, stats, training screen, history, calendar */
+/* ---- Pages built with Pug: menu, stats, training screen, history, calendar ---- */
 .app-menu a {
   margin: 0 8px;
   display: inline-block;
