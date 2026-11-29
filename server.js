@@ -31,7 +31,7 @@ app.use(session({
   store: new MySQLStore({}, conn),    // sessions survive restarts
   resave: false,
   saveUninitialized: false,
-  cookie: {maxAge: 1000 * 60 * 60 * 24 * 7, sameSite: "lax", secure: "auto"}
+  cookie: {sameSite: "lax", secure: "auto"}
 }));
 app.use(express.static("public"));    // pages live in the public folder
 
